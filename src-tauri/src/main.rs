@@ -1,7 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
-mod win;
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "win.rs"]
+mod platform;
 
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -11,8 +16,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::http::{Response, StatusCode};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -265,8 +269,7 @@ fn apply_capture_exclusion(app: &AppHandle) -> bool {
     let applied = [MAIN, OVERLAY]
         .iter()
         .filter_map(|label| app.get_webview_window(label))
-        .filter_map(|w| w.hwnd().ok())
-        .all(|h| win::set_capture_exclusion(h.0 as isize, wanted));
+        .fold(true, |all, w| platform::set_capture_exclusion(&w, wanted) && all);
 
     let effective = wanted && applied;
     store.hidden_from_capture.store(effective, Ordering::SeqCst);
@@ -300,13 +303,11 @@ fn start_capture(app: AppHandle) {
 
     // Read the foreground window first: hiding our panel and then showing the
     // selector both change what is in front.
-    let ours: Vec<isize> = [MAIN, OVERLAY]
+    let ours: Vec<WebviewWindow> = [MAIN, OVERLAY]
         .iter()
         .filter_map(|label| app.get_webview_window(label))
-        .filter_map(|w| w.hwnd().ok())
-        .map(|h| h.0 as isize)
         .collect();
-    *store.pending_context.lock().unwrap() = win::foreground(&ours);
+    *store.pending_context.lock().unwrap() = platform::foreground(&ours);
 
     // When Windows keeps our windows out of screenshots there is nothing to
     // hide from, so the panel stays put: no blink, and no waiting for the
@@ -340,22 +341,18 @@ fn start_capture(app: AppHandle) {
             if let Some(w) = &main {
                 let _ = w.show();
             }
+            let _ = app.emit("capture-failed", e);
             return;
         }
-    };
-
-    let (origin_x, origin_y) = {
-        let guard = store.frozen.lock().unwrap();
-        let frozen = guard.as_ref().unwrap();
-        (frozen.origin_x, frozen.origin_y)
     };
 
     // The overlay window is built once at startup and reused; creating a
     // webview per capture was the other half of the lag.
     match app.get_webview_window(OVERLAY) {
         Some(win) => {
-            let _ = win.set_position(PhysicalPosition::new(origin_x, origin_y));
-            let _ = win.set_size(PhysicalSize::new(ready.width, ready.height));
+            if let Some(frozen) = store.frozen.lock().unwrap().as_ref() {
+                platform::cover(&win, frozen);
+            }
             let _ = win.emit_to(OVERLAY, "capture-ready", ready);
             let _ = win.show();
             let _ = win.set_focus();
@@ -866,6 +863,10 @@ fn main() {
                 Some(Ok(bytes)) => Response::builder()
                     .header("Content-Type", "image/bmp")
                     .header("Cache-Control", "no-store")
+                    // The page has another origin. Without this, drawing the
+                    // image for the blur tool taints the canvas and the note
+                    // cannot be saved.
+                    .header("Access-Control-Allow-Origin", "*")
                     .body(bytes)
                     .unwrap(),
                 _ => Response::builder()
@@ -881,7 +882,7 @@ fn main() {
 
             // Built once, up front: showing an existing hidden window is
             // near-instant, building a webview is not.
-            WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("overlay.html".into()))
+            let overlay = WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("overlay.html".into()))
                 .title("Select a region")
                 .decorations(false)
                 .always_on_top(true)
@@ -891,13 +892,25 @@ fn main() {
                 .visible(false)
                 .build()?;
 
+            // A regular Mac app cannot show its windows over another app's
+            // full-screen Space; an accessory one can, at the cost of having
+            // no Dock icon.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            platform::float(&overlay, true);
+            if let Some(panel) = app.get_webview_window(MAIN) {
+                platform::float(&panel, false);
+            }
+
             if !apply_capture_exclusion(app.handle()) {
                 eprintln!("the panel will hide during every capture");
             }
 
             // Another app may already own one of these. That costs a shortcut,
             // not the whole program, so never let it abort startup.
-            for (key, label) in [(capture_key, "Ctrl+Alt+A"), (copy_key, "Ctrl+Alt+C")] {
+            let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
+            for (key, letter) in [(capture_key, "A"), (copy_key, "C")] {
+                let label = format!("Ctrl+{alt}+{letter}");
                 if let Err(e) = app.global_shortcut().register(key) {
                     eprintln!("shortcut {label} not registered: {e}");
                     app.state::<Store>()

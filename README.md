@@ -7,7 +7,7 @@ and notes, then paste all of them into a coding agent in one go.**
 
 [![Latest release](https://img.shields.io/github/v/release/juanfranbrv/nitpick?label=download&color=2f6bf3)](https://github.com/juanfranbrv/nitpick/releases/latest/download/Nitpick.exe)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
+![Platform: Windows and macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4)
 ![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-24C8DB)
 
 ---
@@ -20,7 +20,7 @@ your flow; writing them down somewhere else means screenshots live in one place 
 words in another.
 
 The obvious fix — "collect everything, then paste it" — runs into a hard limit:
-**the Windows clipboard holds exactly one item.** Either text, or one image. There is
+**the clipboard holds exactly one item.** Either text, or one image. There is
 no way to paste eight notes and five screenshots in a single paste.
 
 Nitpick's answer is to paste **text that carries the screenshots by absolute path**:
@@ -68,7 +68,20 @@ It writes nothing outside `%USERPROFILE%\Nitpick\`, so uninstalling is deleting 
 The binary is unsigned, so on first run Windows SmartScreen will most likely warn you:
 choose **More info** and then **Run anyway**, or build it yourself below.
 
-**Or build from source:**
+### macOS
+
+There is no Mac download yet: build it from source, on macOS 12 or newer. The Mac
+version is new and has not been tested as much as the Windows one.
+
+The first capture asks for the **Screen Recording** permission. Allow it in *System
+Settings › Privacy & Security*, then quit Nitpick and open it again. The app is not
+signed with an Apple certificate, so macOS may ask for the permission again after each
+new build.
+
+Nitpick has no Dock icon on a Mac; that is what lets it appear over full-screen apps.
+Quit it with the ✕ in the panel.
+
+### Build from source
 
 ```bash
 pnpm install
@@ -77,6 +90,9 @@ pnpm tauri build --no-bundle
 
 The binary lands in `src-tauri/target/release/nitpick.exe`. Requires
 [Rust](https://rustup.rs), [Node](https://nodejs.org) and the MSVC build tools.
+
+On a Mac, run `pnpm tauri build --bundles app` instead, with the Xcode command line
+tools installed. The app lands in `src-tauri/target/release/bundle/macos/Nitpick.app`.
 
 ## How you use it
 
@@ -141,7 +157,7 @@ test (`cargo test`) protects that property.
 
 ## Settings
 
-The panel's gear: theme (dark / light / follow Windows), window opacity, the **output
+The panel's gear: theme (dark / light / follow the system), window opacity, the **output
 template**, and whether the panel stays out of screen captures.
 
 That last one deserves a note. Enabled (the default), Windows keeps the panel out of
@@ -149,6 +165,9 @@ That last one deserves a note. Enabled (the default), Windows keeps the panel ou
 <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> and any recording. In exchange, Nitpick's
 own capture is ~250 ms faster and the panel does not blink. Turn it off if you ever need
 the panel to appear in a recording or a demo.
+
+On a Mac the setting is only a request, which recent versions of macOS may ignore, so
+Nitpick always hides the panel during its own captures.
 
 The **template** wraps the copied text, because Claude Code, Codex and OpenCode do not
 respond alike to the same preamble. `{{notes}}` is the list; `{{total}}` and `{{date}}`
@@ -163,7 +182,7 @@ and across runs. All of it lives in `settings.json`.
 ## Where everything is stored
 
 ```
-%USERPROFILE%\Nitpick\
+%USERPROFILE%\Nitpick\      (~/Nitpick/ on a Mac)
   session.json               the list in progress (survives restarts)
   settings.json              settings
   captures\<session>\NN.png  the crops
@@ -171,6 +190,9 @@ and across runs. All of it lives in `settings.json`.
 ```
 
 ## Shortcuts
+
+On a Mac, the two global shortcuts are <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>A</kbd>
+and <kbd>C</kbd>. In the rest, <kbd>Ctrl</kbd> is <kbd>Cmd</kbd>.
 
 | Shortcut | Does |
 | --- | --- |
@@ -193,6 +215,10 @@ laid out like the virtual desktop (`src-tauri/src/capture.rs`); that frozen imag
 selector's background. So the screen cannot change while you drag, a selection can cross
 two monitors, and there is no fight with Windows transparency and click-through.
 
+On macOS it captures only the monitor under the pointer, because by default no window can
+span two displays there. What differs between the two systems lives in `win.rs` and
+`mac.rs`, which expose the same functions.
+
 Four decisions carry the latency between pressing the shortcut and seeing the selector,
 which started at 769 ms and ended at 112 ms:
 
@@ -214,14 +240,15 @@ crate. With `profile.dev` optimised too, composing two monitors went from 133 ms
 The selection travels to the backend as **fractions** of the image (0..1) rather than
 pixels, so display scaling never enters the crop arithmetic.
 
-Blur does not paint opaque pixels on top: it redraws the screenshot over itself through
-a CSS filter, clipping the result to the rectangle. Without that clip the filter would
-sample past the edge and leave a soft halo instead of a clean-edged patch.
+Blur does not paint opaque pixels on top: it shrinks that patch of the screenshot to a
+few pixels and stretches it back over itself. The canvas `filter` would be shorter, but
+the Mac webview ignores it without an error and would save the covered text readable.
 
 ## Known limitations
 
-- With two monitors at **different DPI scalings**, the virtual-desktop composition can
+- On Windows, with two monitors at **different DPI scalings**, the virtual-desktop composition can
   end up misaligned. With uniform scaling it works fine.
+- On macOS a selection cannot cross two monitors.
 - The stored context is the window **title** and its size, **not the URL**. Getting the
   address out of a browser requires walking its accessibility tree with UI Automation
   looking for the address bar: browser specific, and it fails silently when it drifts.

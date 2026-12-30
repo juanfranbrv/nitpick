@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export interface Note {
   id: string;
@@ -43,7 +43,7 @@ export interface Settings {
   template: string;
 }
 
-export const DEFAULT_TEMPLATE = "# Anotaciones ({{total}}) - {{fecha}}\n{{notas}}";
+export const DEFAULT_TEMPLATE = "# Notes ({{total}}) - {{date}}\n{{notes}}";
 
 /** Sent by the backend when a fresh screenshot is waiting for the selector. */
 export interface CaptureReady {
@@ -91,10 +91,28 @@ export const putSettings = (settings: Settings) => invoke<Settings>("put_setting
 
 /**
  * The frozen screenshot comes from a custom URI scheme backed by memory, not a
- * file. Windows maps custom schemes onto http://<scheme>.localhost.
+ * file. Its address differs between Windows and macOS; Tauri knows which.
  */
 export const frozenUrl = (version: number) =>
-  `http://frozen.localhost/capture.bmp?v=${version}`;
+  `${convertFileSrc("capture.bmp", "frozen")}?v=${version}`;
+
+export const IS_MAC = navigator.userAgent.includes("Macintosh");
+
+/**
+ * The HTML names Windows keys. On a Mac, Ctrl becomes Cmd except in the global
+ * Ctrl+Alt shortcuts, which really are Control+Option there.
+ */
+export function useMacKeyNames() {
+  if (!IS_MAC) return;
+  const rename = (s: string) =>
+    s
+      .replace(/Ctrl(?!(<\/kbd>)?\+(<kbd>)?Alt)/g, "Cmd")
+      .replace(/\bAlt\b/g, "Option");
+  for (const e of document.querySelectorAll<HTMLElement>("[title]")) e.title = rename(e.title);
+  for (const e of document.querySelectorAll(".hint, .composer-foot span")) {
+    e.innerHTML = rename(e.innerHTML);
+  }
+}
 
 /** "system" means: take the attribute off and let the OS preference win. */
 export function applyTheme(theme: string) {

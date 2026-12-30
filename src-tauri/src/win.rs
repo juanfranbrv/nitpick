@@ -1,11 +1,31 @@
 //! Windows-specific glue: reading what was on screen when the shortcut fired,
-//! and keeping our own panel out of the screenshot.
+//! and keeping our own panel out of the screenshot. `mac.rs` is its counterpart
+//! and exposes the same functions.
 //!
 //! Deliberate limit on the first: this reads the window *title*, not the URL.
 //! Pulling the address out of a browser needs UI Automation — walking the
 //! window's accessibility tree for the omnibox and reading its value pattern —
 //! which is browser specific and fails quietly when it drifts. The title plus
 //! the viewport size is what can be had reliably.
+
+use crate::capture::Frozen;
+use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+use windows::Win32::Foundation::HWND;
+use xcap::Monitor;
+
+/// Nothing to add: `always_on_top` is enough on Windows.
+pub fn float(_window: &WebviewWindow, _over_everything: bool) {}
+
+/// The displays to freeze: all of them.
+pub fn monitors() -> Result<Vec<Monitor>, String> {
+    Monitor::all().map_err(|e| format!("could not enumerate monitors: {e}"))
+}
+
+/// Lay the selector exactly over the frozen desktop.
+pub fn cover(window: &WebviewWindow, frozen: &Frozen) {
+    let _ = window.set_position(PhysicalPosition::new(frozen.origin_x, frozen.origin_y));
+    let _ = window.set_size(PhysicalSize::new(frozen.width(), frozen.height()));
+}
 
 /// Ask Windows to leave this window out of screen captures, or stop asking.
 ///
@@ -18,28 +38,21 @@
 /// including other people's recorders and screen sharing. That is why it is a
 /// setting rather than a given. Needs Windows 10 2004 or newer; the caller
 /// keeps the hide-and-wait path for when this returns false.
-#[cfg(windows)]
-pub fn set_capture_exclusion(hwnd: isize, on: bool) -> bool {
-    use windows::Win32::Foundation::HWND;
+pub fn set_capture_exclusion(window: &WebviewWindow, on: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
     let mode = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-    unsafe { SetWindowDisplayAffinity(HWND(hwnd as *mut _), mode).is_ok() }
-}
-
-#[cfg(not(windows))]
-pub fn set_capture_exclusion(_hwnd: isize, _on: bool) -> bool {
-    false
+    let Ok(hwnd) = window.hwnd() else { return false };
+    unsafe { SetWindowDisplayAffinity(HWND(hwnd.0), mode).is_ok() }
 }
 
 /// Title and client size of the window in front, for the note's context line.
 ///
-/// `skip` holds our own window handles: when the capture is started from the
+/// `ours` holds our own windows: when the capture is started from the
 /// panel's own button, our window is the foreground one and naming it would be
 /// useless.
-#[cfg(windows)]
-pub fn foreground(skip: &[isize]) -> Option<String> {
+pub fn foreground(ours: &[WebviewWindow]) -> Option<String> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClientRect, GetForegroundWindow, GetWindowTextW,
@@ -47,7 +60,7 @@ pub fn foreground(skip: &[isize]) -> Option<String> {
 
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() || skip.contains(&(hwnd.0 as isize)) {
+        if hwnd.0.is_null() || ours.iter().any(|w| w.hwnd().is_ok_and(|h| h.0 == hwnd.0)) {
             return None;
         }
 
@@ -69,9 +82,4 @@ pub fn foreground(skip: &[isize]) -> Option<String> {
             (false, Some((w, h))) => Some(format!("{title} · {w}×{h}")),
         }
     }
-}
-
-#[cfg(not(windows))]
-pub fn foreground(_skip: &[isize]) -> Option<String> {
-    None
 }
