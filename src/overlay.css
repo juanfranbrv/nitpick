@@ -222,7 +222,7 @@ body.composing { cursor: default; }
 
 #composer {
   position: fixed;
-  width: 380px;
+  width: 416px;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 11px;

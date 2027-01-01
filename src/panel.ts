@@ -5,9 +5,9 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openPath } from "@tauri-apps/plugin-opener";
 import {
   addClipboardNote, addTextNote, applyTheme, archiveNotes, beginCapture, buildMarkdown,
-  clearNotes, DEFAULT_TEMPLATE, deleteNote, getSettings, listArchives, listNotes,
+  clearNotes, DEFAULT_TEMPLATE, deleteNote, getSettings, IS_MAC, listArchives, listNotes,
   openArchive, openBaseDir, PRIORITIES, putSettings, quitApp, reorderNotes, setPriority,
-  startupWarnings, updateNote, type Note, type Settings,
+  startupWarnings, updateNote, useMacKeyNames, type Note, type Settings,
 } from "./api";
 
 /** Wanted size on a machine that has never run this before. */
@@ -38,11 +38,11 @@ let collapsed = false;
 let toastTimer = 0;
 let saveSizeTimer = 0;
 
-function toast(msg: string) {
+function toast(msg: string, ms = 2600) {
   toastEl.textContent = msg;
   toastEl.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastEl.hidden = true), 2600);
+  toastTimer = window.setTimeout(() => (toastEl.hidden = true), ms);
 }
 
 // ----------------------------------------------------------------- ask first
@@ -462,7 +462,7 @@ btnArchive.addEventListener("click", async () => {
     const path = await archiveNotes();
     notes = await listNotes();
     render();
-    toast(`Saved to ${path.replace(/^.*[\\/]saved[\\/]/, "saved\\")}`);
+    toast(`Saved to ${path.replace(/^.*[\\/](saved[\\/])/, "$1")}`);
   } catch (e) {
     toast(String(e));
   }
@@ -536,6 +536,15 @@ listen<Note[]>("notes-changed", (e) => {
   if (collapsed) toast(`${notes.length} notes`);
 });
 
+// Long enough to read: on a Mac it explains which permission is missing.
+listen<string>("capture-failed", (e) => toast(`Capture failed: ${e.payload}`, 10000));
+
+useMacKeyNames();
+if (IS_MAC) {
+  el("exclude-hint").textContent =
+    "Asks macOS to keep the panel out of other programs' captures and recordings. " +
+    "Recent versions of macOS may ignore it. Nitpick always hides the panel in its own captures.";
+}
 settings = await getSettings();
 applyTheme(settings.theme);
 applyOpacity();

@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   applyTheme, cancelCapture, commitCapture, currentCapture, frozenUrl, getSettings,
-  PEN_COLORS, PEN_WIDTHS, putSettings,
+  PEN_COLORS, PEN_WIDTHS, putSettings, useMacKeyNames,
   type CaptureReady, type Settings,
 } from "./api";
 
@@ -137,34 +137,38 @@ function arrow(ctx: CanvasRenderingContext2D, stroke: Stroke, scale: number) {
 }
 
 /**
- * Blur draws the screenshot back over itself through a CSS filter, which is
- * why it needs the frozen image rather than just the ink layer. The source
- * region is padded and then clipped, or the filter would sample past the edge
- * and leave a soft halo instead of a hard-edged patch.
+ * Blur shrinks its patch of the screenshot to a few pixels and stretches it
+ * back over itself, which is why it needs the frozen image rather than just the
+ * ink layer.
+ *
+ * Not `ctx.filter`: the Mac webview ignores it without an error, so whatever
+ * the user meant to cover would be saved perfectly readable.
  */
 function blur(ctx: CanvasRenderingContext2D, stroke: Stroke, scale: number) {
   if (!rect || stroke.points.length < 2) return;
   const area = span(stroke.points[0], stroke.points[stroke.points.length - 1]);
   if (area.w < 2 || area.h < 2) return;
 
-  const pad = 24;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(area.x * scale, area.y * scale, area.w * scale, area.h * scale);
-  ctx.clip();
-  ctx.filter = `blur(${Math.max(6, stroke.width * 2.5)}px)`;
-  ctx.drawImage(
-    frozen,
-    (rect.x + area.x - pad) * scale,
-    (rect.y + area.y - pad) * scale,
-    (area.w + pad * 2) * scale,
-    (area.h + pad * 2) * scale,
-    (area.x - pad) * scale,
-    (area.y - pad) * scale,
-    (area.w + pad * 2) * scale,
-    (area.h + pad * 2) * scale,
-  );
-  ctx.restore();
+  const w = area.w * scale;
+  const h = area.h * scale;
+  /** Screenshot pixels averaged into one. */
+  const cell = Math.max(12, stroke.width * 5) * scale;
+
+  // Halving is what makes it an average everywhere: in a single big reduction
+  // WebKit skips most pixels instead of mixing them.
+  let patch: HTMLImageElement | HTMLCanvasElement = frozen;
+  let [x, y, pw, ph] = [(rect.x + area.x) * scale, (rect.y + area.y) * scale, w, h];
+  for (let mixed = 1; mixed < cell; mixed *= 2) {
+    const half = document.createElement("canvas");
+    half.width = Math.ceil(pw / 2);
+    half.height = Math.ceil(ph / 2);
+    half.getContext("2d")!.drawImage(patch, x, y, pw, ph, 0, 0, half.width, half.height);
+    patch = half;
+    [x, y, pw, ph] = [0, 0, half.width, half.height];
+  }
+
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(patch, area.x * scale, area.y * scale, w, h);
 }
 
 function repaint() {
@@ -436,6 +440,7 @@ listen<Settings>("settings-changed", (e) => {
   markTools();
 });
 
+useMacKeyNames();
 settings = await getSettings();
 applyTheme(settings.theme);
 buildTools();

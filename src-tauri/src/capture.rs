@@ -1,9 +1,9 @@
+use crate::platform;
 use std::io::Cursor;
 use std::path::Path;
 use std::time::Instant;
 use xcap::image::codecs::bmp::BmpEncoder;
 use xcap::image::{imageops, ExtendedColorType, Rgba, RgbaImage};
-use xcap::Monitor;
 
 /// The screen as it looked when the shortcut fired. Kept in memory: encoding a
 /// full-desktop PNG to disk and reading it back was the bulk of the delay
@@ -23,12 +23,11 @@ impl Frozen {
     }
 }
 
-/// Grab every monitor and lay them out like the virtual desktop, so a selection
-/// can span screens.
+/// Grab the monitors and lay them out like the virtual desktop, so a selection
+/// can span screens. On macOS there is only ever one: see `mac::monitors`.
 pub fn freeze() -> Result<Frozen, String> {
     let start = Instant::now();
-    let monitors =
-        Monitor::all().map_err(|e| format!("could not enumerate monitors: {e}"))?;
+    let monitors = platform::monitors()?;
     let enumerated = start.elapsed();
 
     let mut shots = Vec::with_capacity(monitors.len());
