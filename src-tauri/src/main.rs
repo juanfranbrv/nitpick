@@ -985,8 +985,8 @@ mod tests {
     #[test]
     fn seq_resumes_past_the_highest_screenshot() {
         let notes = vec![
-            note("first", Some(r"C:\shots\01.png")),
-            note("fifth", Some(r"C:\shots\05.png")),
+            note("first", Some("C:/shots/01.png")),
+            note("fifth", Some("C:/shots/05.png")),
         ];
         let parsed = parse_archive(&canonical(&notes), "20260903-155711");
         assert_eq!(parsed.seq, 5);
